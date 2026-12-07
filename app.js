@@ -360,7 +360,6 @@ function renderProduct(box, p, code, offline) {
     kv("Pochodzenie składników", p.origins),
     kv("Miejsce produkcji", p.manufacturing_places, "wg Open Food Facts"),
     kv("Zakład produkcyjny", embCountry(p.emb_codes), "z kodu zakładu na opakowaniu"),
-    kv("Właściciel marki", p.owner, "wg Open Food Facts"),
     kv("Kraj kodu kreskowego", gs1, "gdzie firma zarejestrowała kod"),
     kv("Sprzedawany w", sold.slice(0, 6).join(", ") + (sold.length > 6 ? ` i ${sold.length - 6} innych` : ""))
   ].join("");
