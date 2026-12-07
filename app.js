@@ -616,7 +616,7 @@ async function loadAlternatives(code, p, ns) {
         const j = await (await fetch(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=12&sort_by=-unique_scans_n&fields=${fields}`)).json();
         (j.hits || []).forEach(x => {
           const nm = x.product_name_pl || x.product_name;
-          if (x.code && x.code !== code && grade(x.nutriscore_grade) && nm && norm(nm) !== myName && (x.categories || []).includes(cat)) {
+          if (x.code && x.code !== code && grade(x.nutriscore_grade) && nm && norm(nm) !== myName && (x.categories || []).includes(cat) && (x.categories || []).filter(c => cats.includes(c)).length >= Math.ceil(cats.length * 0.6)) {
             x.brands = (Array.isArray(x.brands) ? x.brands : String(x.brands || "").split(",")).map(b => String(b).replace(/^xx:/, "").trim()).filter(Boolean).join(", ");
             found.set(x.code, x);
           }
