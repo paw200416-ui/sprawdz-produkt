@@ -627,6 +627,7 @@ async function loadAlternatives(code, p, ns) {
   } catch (_) {}
   if (!$("#alt-box")) return;
   const list = [...found.values()].sort((a, b) => a.nutriscore_grade.localeCompare(b.nutriscore_grade)).slice(0, 6);
+  lastAlts = { code, list };
   if (!list.length) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="section-title">Zdrowsze zamienniki</div><ul class="list card">${list.map(x => `
     <li data-code="${esc(x.code)}">${x.image_front_small_url ? `<img src="${esc(x.image_front_small_url)}" alt="" loading="lazy">` : '<div class="ph">🛒</div>'}
@@ -642,11 +643,51 @@ async function loadAlternatives(code, p, ns) {
 }
 
 /* ---------- porównanie ---------- */
-let compareSlot = null;
+let lastAlts = { code: null, list: [] };
+const brandsTxt = b => (Array.isArray(b) ? b : String(b || "").split(",")).map(x => String(x).replace(/^xx:/, "").trim()).filter(Boolean).join(", ");
+function pickRow(x, src) {
+  const g = grade(x.nutriscore_grade);
+  return `<li data-code="${esc(x.code)}" data-src="${src}">${x.image_front_small_url ? `<img src="${esc(x.image_front_small_url)}" alt="" loading="lazy">` : '<div class="ph">🛒</div>'}
+    <div class="t"><b>${esc(x.product_name_pl || x.product_name || "Produkt bez nazwy")}</b><span>${esc(brandsTxt(x.brands))}</span></div>
+    <span class="badge ${g ? "g-" + g : ""}">${g ? g.toUpperCase() : "?"}</span></li>`;
+}
 function addToCompare(code, p) {
-  if (compareSlot && compareSlot.code !== code) { const a = compareSlot; compareSlot = null; renderCompare(a, { code, p }); return; }
-  compareSlot = { code, p };
-  toast("Dodano do porównania. Zeskanuj lub wyszukaj drugi produkt i stuknij „Porównaj” jeszcze raz.");
+  const box = $("#result");
+  box.classList.remove("nonfood");
+  const name = p.product_name_pl || p.product_name || "ten produkt";
+  const hist = loadHistory().filter(x => x.code !== code).slice(0, 15);
+  const alts = lastAlts.code === code ? lastAlts.list : [];
+  box.innerHTML = `
+    <div class="card"><p style="margin:0"><b>Porównaj „${esc(name)}” z…</b></p>
+      <p class="muted small" style="margin:4px 0 0">Wybierz produkt z listy albo wyszukaj go po nazwie.</p></div>
+    <form class="card manual" id="cmp-search" autocomplete="off">
+      <div class="row"><input id="cmp-q" type="search" enterkeyhint="search" placeholder="Szukaj produktu"><button class="btn primary" type="submit">Szukaj</button></div>
+    </form>
+    <ul class="list card" id="cmp-results"></ul>
+    ${alts.length ? `<div class="section-title">Zdrowsze zamienniki</div><ul class="list card">${alts.map(x => pickRow(x, "alt")).join("")}</ul>` : ""}
+    ${hist.length ? `<div class="section-title">Z Twojej historii</div><ul class="list card">${hist.map(h => pickRow({ ...h.p, code: h.code }, "hist")).join("")}</ul>` : ""}
+    <button class="btn secondary big" id="cmp-cancel">Anuluj</button>`;
+  window.scrollTo(0, 0);
+  const bind = root => root.querySelectorAll("li[data-code]").forEach(li => li.onclick = () => {
+    const c = li.dataset.code;
+    const h = loadHistory().find(x => x.code === c);
+    if (h) renderCompare({ code, p }, { code: c, p: h.p }); else compareCodes(code, p, c);
+  });
+  bind(box);
+  $("#cmp-cancel").onclick = () => renderProduct(box, p, code, false);
+  $("#cmp-search").onsubmit = async e => {
+    e.preventDefault();
+    const q = $("#cmp-q").value.trim(); if (q.length < 2) return;
+    $("#cmp-q").blur();
+    const out = $("#cmp-results");
+    out.innerHTML = `<li class="muted" style="cursor:default">Szukam…</li>`;
+    try {
+      const j = await (await fetch(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&langs=pl,en&page_size=15&fields=code,product_name,product_name_pl,brands,nutriscore_grade,image_front_small_url`)).json();
+      const hits = (j.hits || []).filter(h => h.code && h.code !== code && (h.product_name_pl || h.product_name));
+      out.innerHTML = hits.length ? hits.map(h => pickRow(h, "search")).join("") : `<li class="muted" style="cursor:default">Nic nie znaleziono.</li>`;
+      bind(out);
+    } catch (_) { out.innerHTML = `<li class="muted" style="cursor:default">Brak połączenia z wyszukiwarką.</li>`; }
+  };
 }
 async function compareCodes(codeA, pA, codeB) {
   const box = $("#result");
