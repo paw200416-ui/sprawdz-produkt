@@ -44,58 +44,144 @@ function getDetector() {
   return detector;
 }
 
+let track = null, cams = [], camIdx = -1, zoomLevels = [], torchOn = false;
+const canvas = document.createElement("canvas");
+const ctx2d = canvas.getContext("2d", { willReadFrequently: true });
+const controls = $("#scan-controls"), hintEl = $("#scan-hint");
+
+async function openCamera(deviceId) {
+  const base = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+  const video = deviceId ? { ...base, deviceId: { exact: deviceId } } : { ...base, facingMode: { ideal: "environment" } };
+  return navigator.mediaDevices.getUserMedia({ audio: false, video });
+}
+
+async function tune() {
+  const caps = (track.getCapabilities && track.getCapabilities()) || {};
+  const adv = {};
+  if (Array.isArray(caps.focusMode) && caps.focusMode.includes("continuous")) adv.focusMode = "continuous";
+  // przybliżenie: telefon można trzymać dalej, a aparat wtedy łapie ostrość (ważne na iPhone Pro)
+  zoomLevels = [];
+  if (caps.zoom && caps.zoom.max > 1) {
+    const zmin = caps.zoom.min || 1;
+    zoomLevels = [1, 1.5, 2, 3].filter(z => z >= zmin && z <= caps.zoom.max);
+    adv.zoom = Math.min(2, caps.zoom.max);
+  }
+  if (Object.keys(adv).length) { try { await track.applyConstraints({ advanced: [adv] }); } catch (_) {} }
+  renderControls(caps);
+}
+
+function renderControls(caps) {
+  const cur = (track.getSettings && track.getSettings().zoom) || 1;
+  let html = "";
+  if (zoomLevels.length > 1) html += zoomLevels.map(z => `<button class="ctl ${Math.abs(z - cur) < .05 ? "on" : ""}" data-zoom="${z}">${String(z).replace(".", ",")}×</button>`).join("");
+  if (caps.torch) html += `<button class="ctl ${torchOn ? "on" : ""}" data-torch="1" aria-label="Latarka">🔦</button>`;
+  if (cams.length > 1) html += `<button class="ctl" data-cam="1" aria-label="Zmień aparat">🔄</button>`;
+  controls.innerHTML = html;
+  controls.hidden = !html;
+}
+
+controls.addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b || !track) return;
+  e.stopPropagation();
+  if (b.dataset.zoom) { try { await track.applyConstraints({ advanced: [{ zoom: +b.dataset.zoom }] }); } catch (_) {} }
+  if (b.dataset.torch) { torchOn = !torchOn; try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch (_) { torchOn = false; } }
+  if (b.dataset.cam) { camIdx = (camIdx + 1) % cams.length; await restartWith(cams[camIdx].deviceId); return; }
+  renderControls((track.getCapabilities && track.getCapabilities()) || {});
+});
+
+// dotknięcie obrazu = ponowne ustawienie ostrości
+scanner.addEventListener("click", async e => {
+  if (!track || e.target.closest("#scan-controls")) return;
+  const caps = (track.getCapabilities && track.getCapabilities()) || {};
+  const r = video.getBoundingClientRect();
+  const pt = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  const tries = [];
+  if (Array.isArray(caps.focusMode) && caps.focusMode.includes("single-shot")) tries.push({ focusMode: "single-shot", pointsOfInterest: [pt] });
+  if (Array.isArray(caps.focusMode) && caps.focusMode.includes("continuous")) tries.push({ focusMode: "continuous" });
+  for (const t of tries) { try { await track.applyConstraints({ advanced: [t] }); } catch (_) {} }
+  scanner.classList.remove("tap"); void scanner.offsetWidth; scanner.classList.add("tap");
+});
+
+async function restartWith(deviceId) {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  try { stream = await openCamera(deviceId); } catch (_) { stream = await openCamera(); }
+  track = stream.getVideoTracks()[0];
+  torchOn = false;
+  video.srcObject = stream;
+  try { await video.play(); } catch (_) {}
+  await tune();
+}
+
 async function startScan() {
   status.textContent = "";
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
-    });
+    stream = await openCamera(localStorage.getItem("sp_cam") || null);
   } catch (e) {
-    status.textContent = "Brak dostępu do aparatu. Zezwól na aparat w Ustawieniach albo wpisz numer poniżej.";
-    return;
+    try { localStorage.removeItem("sp_cam"); stream = await openCamera(); }
+    catch (e2) {
+      status.textContent = "Brak dostępu do aparatu. Zezwól na aparat w Ustawieniach albo wpisz numer poniżej.";
+      return;
+    }
   }
+  track = stream.getVideoTracks()[0];
   video.srcObject = stream;
   try { await video.play(); } catch (_) {}
   scanner.classList.add("on");
+  hintEl.hidden = false;
   btnScan.textContent = "Zatrzymaj skaner";
   btnScan.classList.remove("primary");
+  try {
+    cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput" && !/front|przedni|facetime/i.test(d.label));
+    const curId = track.getSettings && track.getSettings().deviceId;
+    camIdx = Math.max(0, cams.findIndex(c => c.deviceId === curId));
+  } catch (_) { cams = []; }
+  await tune();
   status.textContent = "Ładowanie skanera…";
   try { getDetector(); } catch (e) { status.textContent = "Nie udało się uruchomić skanera."; return; }
-  let firstOk = false, lastCode = null, hits = 0;
+  let firstOk = false, frame = 0;
   const tick = async () => {
     if (!stream) return;
-    if (!busy && video.readyState >= 2) {
+    if (!busy && video.readyState >= 2 && video.videoWidth) {
       busy = true;
       try {
-        const res = await detector.detect(video);
+        // co drugą klatkę skanujemy środek obrazu (powiększony), co drugą cały obraz
+        const vw = video.videoWidth, vh = video.videoHeight;
+        let src = video;
+        if (frame++ % 2 === 0) {
+          const cw = Math.round(vw * 0.8), ch = Math.round(vh * 0.5);
+          canvas.width = cw; canvas.height = ch;
+          ctx2d.drawImage(video, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, cw, ch);
+          src = canvas;
+        }
+        const res = await detector.detect(src);
         if (!firstOk) { firstOk = true; status.textContent = ""; }
-        if (res.length) {
-          const code = res[0].rawValue.replace(/\D/g, "");
-          // wymagamy dwóch identycznych odczytów, żeby uniknąć pomyłek
-          if (code === lastCode) hits++; else { lastCode = code; hits = 1; }
-          if (hits >= 2 && code.length >= 8) {
-            if (navigator.vibrate) navigator.vibrate(60);
-            stopScan();
-            openProduct(code);
-            busy = false;
-            return;
-          }
+        const hit = res.find(r => /^\d{8,14}$/.test(r.rawValue.replace(/\D/g, "")));
+        if (hit) {
+          const code = hit.rawValue.replace(/\D/g, "");
+          if (navigator.vibrate) navigator.vibrate(60);
+          const curId = track && track.getSettings && track.getSettings().deviceId;
+          if (cams.length > 1 && curId) localStorage.setItem("sp_cam", curId);
+          stopScan();
+          openProduct(code);
+          busy = false;
+          return;
         }
       } catch (e) {
         if (!firstOk) status.textContent = "Ładowanie skanera…";
       }
       busy = false;
     }
-    loopTimer = setTimeout(tick, 120);
+    loopTimer = setTimeout(tick, 60);
   };
   tick();
 }
 function stopScan() {
   clearTimeout(loopTimer); loopTimer = null;
   if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  track = null; torchOn = false;
   video.srcObject = null;
   scanner.classList.remove("on");
+  controls.hidden = true; hintEl.hidden = true;
   status.textContent = "";
   btnScan.textContent = "Włącz skaner";
   btnScan.classList.add("primary");

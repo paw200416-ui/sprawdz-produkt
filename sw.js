@@ -1,4 +1,4 @@
-const CACHE = "sprawdz-v2";
+const CACHE = "sprawdz-v3";
 const SHELL = ["./", "index.html", "style.css", "app.js", "data.js", "manifest.webmanifest",
   "vendor/barcode-detector.js", "vendor/zxing_reader.wasm",
   "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png"];
