@@ -129,3 +129,8 @@ button{font:inherit;color:inherit}
 .scan-hint{font-size:14px;color:var(--muted);text-align:center;margin:-4px 8px 12px}
 .scanner.tap .scan-frame{animation:tapflash .35s ease}
 @keyframes tapflash{0%{border-color:#fde047;transform:scale(.97)}100%{border-color:rgba(255,255,255,.9);transform:none}}
+.manual-nut label{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--sep)}
+.manual-nut label span{flex:1}
+.manual-nut input{width:110px;font-size:18px;padding:8px 10px;border-radius:10px;border:1px solid var(--sep);background:var(--bg);color:var(--text);text-align:right}
+.manual-nut em{width:34px;font-style:normal;color:var(--muted);font-size:14px}
+.nonfood .food-only{display:none}

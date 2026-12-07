@@ -6,7 +6,7 @@ const API = "https://world.openfoodfacts.org/api/v2/product/";
 const FIELDS = ["code","product_name","product_name_pl","generic_name_pl","brands","quantity","image_front_small_url","image_front_url",
   "nutriscore_grade","nova_group","ecoscore_grade","environmental_score_grade","countries_tags","origins","manufacturing_places",
   "allergens_tags","traces_tags","additives_tags","ingredients_text_pl","ingredients_text","ingredients_analysis_tags",
-  "nutriments","nutrient_levels","labels_tags"].join(",");
+  "nutriments","nutrient_levels","labels_tags","categories_tags"].join(",");
 const HKEY = "sp_history_v1", HMAX = 100;
 
 /* ---------- nawigacja ---------- */
@@ -208,6 +208,15 @@ async function openProduct(code, cached) {
     const r = await fetch(`${API}${encodeURIComponent(code)}.json?fields=${FIELDS}&lc=pl`, { headers: { "Accept": "application/json" } });
     const data = await r.json().catch(() => ({}));
     if (!data.product || data.status === 0) {
+      const m = /different product type: (\w+)/.exec(data.status_verbose || "");
+      const host = m && OTHER_DB[m[1]];
+      if (host) {
+        try {
+          const r2 = await fetch(`https://${host[0]}/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}&lc=pl`);
+          const d2 = await r2.json();
+          if (d2.product) { d2.product._type = host[1]; saveHistory(code, d2.product); if (current === "result") renderProduct(box, d2.product, code, false); return; }
+        } catch (_) {}
+      }
       if (!cached) renderNotFound(box, code);
       return;
     }
@@ -223,6 +232,53 @@ async function openProduct(code, cached) {
 }
 
 /* ---------- pomocnicze ---------- */
+const OTHER_DB = {
+  beauty: ["world.openbeautyfacts.org", "Kosmetyk"],
+  petfood: ["world.openpetfoodfacts.org", "Karma dla zwierząt"],
+  product: ["world.openproductsfacts.org", "Produkt nie spożywczy"]
+};
+const MKEY = "sp_manual_v1";
+const loadManual = () => { try { return JSON.parse(localStorage.getItem(MKEY)) || {}; } catch (_) { return {}; } };
+
+// Szacunkowy Nutri-Score (algorytm z 2017 r.) liczony z wartości na 100 g.
+// Używany tylko, gdy w bazie nie ma oficjalnej oceny.
+function estimateNutri(p, code) {
+  const n = Object.assign({}, p.nutriments || {}, loadManual()[code] || {});
+  const g = k => { const v = n[k + "_100g"]; return v === undefined || v === null || v === "" || isNaN(+v) ? null : +v; };
+  const kcal = g("energy-kcal");
+  const kj = g("energy-kj") ?? (kcal != null ? kcal * 4.184 : g("energy"));
+  const sugar = g("sugars"), sat = g("saturated-fat");
+  const salt = g("salt") ?? (g("sodium") != null ? g("sodium") * 2.5 : null);
+  const missing = [];
+  if (kj == null) missing.push("kalorie"); if (sugar == null) missing.push("cukry");
+  if (sat == null) missing.push("tłuszcze nasycone"); if (salt == null) missing.push("sól");
+  if (missing.length) return { missing };
+  const fiber = g("fiber"), prot = g("proteins");
+  const fv = g("fruits-vegetables-legumes-estimate-from-ingredients") ?? g("fruits-vegetables-nuts-estimate-from-ingredients") ?? 0;
+  const pts = (v, th) => th.filter(t => v > t).length;
+  const sod = salt * 400;
+  const cats = p.categories_tags || [];
+  const isBev = cats.includes("en:beverages") && !cats.some(c => /milk|dairies|dairy|yogurt/.test(c));
+  let grade;
+  if (isBev) {
+    if (cats.includes("en:waters") && kj < 1 && sugar === 0) grade = "a";
+    else {
+      const N = pts(kj, [0, 30, 60, 90, 120, 150, 180, 210, 240, 270]) + pts(sugar, [0, 1.5, 3, 4.5, 6, 7.5, 9, 10.5, 12, 13.5]) +
+        pts(sat, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + pts(sod, [90, 180, 270, 360, 450, 540, 630, 720, 810, 900]);
+      const P = (fv > 80 ? 10 : fv > 60 ? 4 : fv > 40 ? 2 : 0) + pts(fiber || 0, [0.9, 1.9, 2.8, 3.7, 4.7]) + pts(prot || 0, [1.6, 3.2, 4.8, 6.4, 8]);
+      const sc = N - P;
+      grade = sc <= 1 ? "b" : sc <= 5 ? "c" : sc <= 9 ? "d" : "e";
+    }
+  } else {
+    const N = pts(kj, [335, 670, 1005, 1340, 1675, 2010, 2345, 2680, 3015, 3350]) + pts(sugar, [4.5, 9, 13.5, 18, 22.5, 27, 31, 36, 40, 45]) +
+      pts(sat, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + pts(sod, [90, 180, 270, 360, 450, 540, 630, 720, 810, 900]);
+    const fvp = fv > 80 ? 5 : fv > 60 ? 2 : fv > 40 ? 1 : 0;
+    const fib = pts(fiber || 0, [0.9, 1.9, 2.8, 3.7, 4.7]), pr = pts(prot || 0, [1.6, 3.2, 4.8, 6.4, 8]);
+    const sc = (N >= 11 && fvp < 5) ? N - fib - fvp : N - fib - fvp - pr;
+    grade = sc <= -1 ? "a" : sc <= 2 ? "b" : sc <= 10 ? "c" : sc <= 18 ? "d" : "e";
+  }
+  return { grade, partial: fiber == null || prot == null };
+}
 const stripTag = t => String(t).replace(/^[a-z]{2}:/, "");
 function countryName(tag) {
   const k = stripTag(tag);
@@ -255,11 +311,20 @@ const ecoCls = g => g === "a-plus" ? "a" : g === "f" ? "e" : g;
 const grade = g => { g = String(g || "").toLowerCase(); return "abcde".includes(g) && g.length === 1 ? g : null; };
 
 function renderProduct(box, p, code, offline) {
+  const rawP = p;
   const name = p.product_name_pl || p.product_name || p.generic_name_pl || "Produkt bez nazwy";
-  const ns = grade(p.nutriscore_grade);
+  const official = grade(p.nutriscore_grade);
+  const est = official || p._type ? null : estimateNutri(p, code);
+  const ns = official || (est && est.grade) || null;
+  const manualVals = loadManual()[code];
+  if (manualVals) p = { ...p, nutriments: { ...manualVals, ...(p.nutriments || {}) } };
   const nova = parseInt(p.nova_group, 10) || null;
   const eco = ecoGrade(p.environmental_score_grade || p.ecoscore_grade);
-  const [vc, ve, vt, vd] = verdict(ns, nova);
+  let [vc, ve, vt, vd] = verdict(ns, nova);
+  if (p._type) [vc, ve, vt, vd] = ["v-unk", "🧴", p._type, "To nie jest żywność, więc nie ma oceny zdrowotnej."];
+  else if (!official && ns) vd += " Ocena szacunkowa, wyliczona z wartości odżywczych" + (manualVals ? " wpisanych przez Ciebie." : ".");
+  const addN = (p.additives_tags || []).length;
+  if (!p._type && addN >= 5) vd += ` Zawiera dużo dodatków E (${addN}).`;
   const img = p.image_front_url || p.image_front_small_url;
   const sub = [p.brands, p.quantity].filter(Boolean).map(esc).join(" · ");
 
@@ -298,6 +363,7 @@ function renderProduct(box, p, code, offline) {
     kv("Sprzedawany w", sold.slice(0, 6).join(", ") + (sold.length > 6 ? ` i ${sold.length - 6} innych` : ""))
   ].join("");
 
+  box.classList.toggle("nonfood", !!p._type);
   box.innerHTML = `
     ${offline ? '<p class="muted small center">Dane z historii (offline)</p>' : ""}
     <div class="card product-head">
@@ -305,15 +371,16 @@ function renderProduct(box, p, code, offline) {
       <div><h2>${esc(name)}</h2><div class="sub">${sub}</div><div class="sub small">Kod: ${esc(code)}</div></div>
     </div>
     <div class="verdict ${vc}"><span class="big-emoji">${ve}</span><div>${vt}<small>${vd}</small></div></div>
-    <div class="scores">
-      <div class="score"><div class="lbl">Nutri-Score</div><div class="val ${ns ? "g-" + ns : ""}">${ns ? ns.toUpperCase() : "?"}</div><div class="desc">${ns ? PL.nutriscore[ns] : "brak danych"}</div></div>
+    ${missingCard(p, code, ns, nova, est)}
+    <div class="scores food-only">
+      <div class="score"><div class="lbl">Nutri-Score</div><div class="val ${ns ? "g-" + ns : ""}">${ns ? (official ? "" : "≈") + ns.toUpperCase() : "?"}</div><div class="desc">${ns ? (official ? PL.nutriscore[ns] : "szacunkowa") : "brak danych"}</div></div>
       <div class="score"><div class="lbl">NOVA</div><div class="val ${nova ? "n-" + nova : ""}">${nova || "?"}</div><div class="desc">${nova ? PL.nova[nova] : "brak danych"}</div></div>
       <div class="score"><div class="lbl">Eko</div><div class="val ${eco ? "g-" + ecoCls(eco) : ""}">${eco ? ecoLabel(eco) : "?"}</div><div class="desc">${eco ? PL.eco[eco] : "brak danych"}</div></div>
     </div>
     <div class="section-title">Pochodzenie</div>
     <div class="card"><ul class="kv">${origin || '<li><span class="muted">Brak danych o kraju</span></li>'}</ul></div>
-    <div class="section-title">Alergeny</div>
-    <div class="card">
+    <div class="section-title food-only">Alergeny</div>
+    <div class="card food-only">
       ${allergens.length ? `<div class="chips">${allergens.map(a => `<span class="chip warn">${esc(a)}</span>`).join("")}</div>` : '<p class="muted" style="margin:0">Brak alergenów w bazie. Przy alergii sprawdź etykietę.</p>'}
       ${traces.length ? `<p class="muted small" style="margin:12px 0 6px">Może zawierać:</p><div class="chips">${traces.map(a => `<span class="chip mid">${esc(a)}</span>`).join("")}</div>` : ""}
     </div>
@@ -325,6 +392,47 @@ function renderProduct(box, p, code, offline) {
     <p class="center"><a class="link" href="https://pl.openfoodfacts.org/produkt/${encodeURIComponent(code)}" target="_blank" rel="noopener">Zobacz w Open Food Facts</a></p>
     <button class="btn primary big" id="scan-again">Skanuj kolejny</button>`;
   $("#scan-again").onclick = () => { show("scan"); startScan(); };
+  const mb = $("#btn-manual"); if (mb) mb.onclick = () => { renderManualForm(box, rawP, code); window.scrollTo(0, 0); };
+}
+
+function missingCard(p, code, ns, nova, est) {
+  if (p._type) return "";
+  const miss = [];
+  if (!ns) miss.push(est && est.missing ? "wartości odżywczych (" + est.missing.join(", ") + ")" : "wartości odżywczych");
+  if (!(p.ingredients_text_pl || p.ingredients_text)) miss.push("składu");
+  if (!nova) miss.push("stopnia przetworzenia (NOVA)");
+  if (!miss.length) return "";
+  return `<div class="card">
+    <p style="margin:0 0 6px"><b>Czego brakuje w bazie:</b> ${miss.join(", ")}.</p>
+    <p class="muted small" style="margin:0 0 10px">Nie zgadujemy. Możesz przepisać wartości z etykiety (tabela „Wartości odżywcze w 100 g”), a aplikacja policzy szacunkową ocenę. Możesz też dodać zdjęcia etykiety do Open Food Facts, wtedy dane pojawią się dla wszystkich.</p>
+    ${!ns || loadManual()[code] ? `<button class="btn primary" id="btn-manual" style="width:100%;margin-bottom:8px">${loadManual()[code] ? "Popraw wpisane wartości" : "Wpisz wartości z etykiety"}</button>` : ""}
+    <a class="btn secondary" style="display:block;text-align:center;text-decoration:none" href="https://pl.openfoodfacts.org/cgi/product.pl?type=edit&code=${encodeURIComponent(code)}" target="_blank" rel="noopener">Dodaj zdjęcia do Open Food Facts</a>
+  </div>`;
+}
+
+function renderManualForm(box, p, code) {
+  const cur = loadManual()[code] || {};
+  const n = p.nutriments || {};
+  const f = [["energy-kcal", "Kalorie", "kcal"], ["saturated-fat", "Tłuszcze nasycone", "g"], ["sugars", "Cukry", "g"], ["salt", "Sól", "g"], ["fiber", "Błonnik", "g"], ["proteins", "Białko", "g"]];
+  box.innerHTML = `<div class="card">
+    <p style="margin:0 0 4px"><b>Wpisz wartości z etykiety</b></p>
+    <p class="muted small" style="margin:0 0 12px">Przepisz liczby z kolumny „w 100 g” (lub 100 ml). Pierwsze cztery są potrzebne do oceny. Dane zostają tylko na Twoim telefonie.</p>
+    <form id="manual-nut" class="manual-nut">
+      ${f.map(([k, l, u]) => { const v = cur[k + "_100g"] ?? n[k + "_100g"] ?? ""; return `<label><span>${l}</span><input inputmode="decimal" name="${k}" value="${esc(v)}" placeholder="—"><em>${u}</em></label>`; }).join("")}
+      <button class="btn primary big" type="submit" style="margin:14px 0 0">Policz ocenę</button>
+    </form>
+  </div>
+  <button class="btn secondary big" id="manual-cancel">Anuluj</button>`;
+  $("#manual-cancel").onclick = () => renderProduct(box, p, code, false);
+  $("#manual-nut").onsubmit = e => {
+    e.preventDefault();
+    const vals = {};
+    new FormData(e.target).forEach((v, k) => { v = String(v).replace(",", ".").trim(); if (v !== "" && !isNaN(+v)) vals[k + "_100g"] = +v; });
+    const all = loadManual();
+    if (Object.keys(vals).length) all[code] = vals; else delete all[code];
+    localStorage.setItem(MKEY, JSON.stringify(all));
+    renderProduct(box, p, code, false);
+  };
 }
 
 function renderNotFound(box, code) {
@@ -341,7 +449,7 @@ function renderNotFound(box, code) {
 /* ---------- historia ---------- */
 function loadHistory() { try { return JSON.parse(localStorage.getItem(HKEY)) || []; } catch (_) { return []; } }
 function saveHistory(code, p) {
-  const keep = {}; FIELDS.split(",").forEach(f => { if (p[f] !== undefined) keep[f] = p[f]; });
+  const keep = {}; FIELDS.split(",").concat("_type").forEach(f => { if (p[f] !== undefined) keep[f] = p[f]; });
   let h = loadHistory().filter(x => x.code !== code);
   h.unshift({ code, t: Date.now(), p: keep });
   h = h.slice(0, HMAX);
@@ -353,7 +461,8 @@ function renderHistory() {
   $("#history-empty").hidden = h.length > 0;
   $("#btn-clear").hidden = !h.length;
   ul.innerHTML = h.map((x, i) => {
-    const p = x.p, ns = grade(p.nutriscore_grade);
+    const p = x.p, est = !grade(p.nutriscore_grade) && !p._type ? estimateNutri(p, x.code) : null;
+    const ns = grade(p.nutriscore_grade) || (est && est.grade);
     const img = p.image_front_small_url || p.image_front_url;
     const d = new Date(x.t).toLocaleString("pl-PL", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     return `<li data-i="${i}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : '<div class="ph">🛒</div>'}
