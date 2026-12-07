@@ -604,7 +604,7 @@ async function loadAlternatives(code, p, ns) {
   const box = $("#alt-box"); if (!box) return;
   const cats = (p.categories_tags || []).filter(c => c.startsWith("en:"));
   if (!cats.length || ns === "a") return;
-  const better = ["a", "b", "c", "d"].filter(g => !ns || g < ns).slice(0, 2);
+  const better = ["a", "b", "c", "d"].filter(g => !ns || g < ns);
   if (!better.length) return;
   box.innerHTML = `<div class="section-title">Zdrowsze zamienniki</div><div class="card"><p class="muted small" style="margin:0">Szukam…</p></div>`;
   const fields = "code,product_name,product_name_pl,brands,nutriscore_grade,image_front_small_url";
