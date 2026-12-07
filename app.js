@@ -606,7 +606,7 @@ async function loadAlternatives(code, p, ns) {
   const better = ["a", "b", "c", "d"].filter(g => !ns || g < ns);
   if (!better.length) return;
   box.innerHTML = `<div class="section-title">Zdrowsze zamienniki</div><div class="card"><p class="muted small" style="margin:0">Szukam…</p></div>`;
-  const fields = "code,product_name,product_name_pl,brands,nutriscore_grade,image_front_small_url,categories_tags";
+  const fields = "code,product_name,product_name_pl,brands,nutriscore_grade,image_front_small_url,categories";
   const found = new Map();
   const myName = norm(p.product_name_pl || p.product_name);
   try {
@@ -616,7 +616,7 @@ async function loadAlternatives(code, p, ns) {
         const j = await (await fetch(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=12&sort_by=-unique_scans_n&fields=${fields}`)).json();
         (j.hits || []).forEach(x => {
           const nm = x.product_name_pl || x.product_name;
-          if (x.code && x.code !== code && grade(x.nutriscore_grade) && nm && norm(nm) !== myName && (x.categories_tags || []).includes(cat)) {
+          if (x.code && x.code !== code && grade(x.nutriscore_grade) && nm && norm(nm) !== myName && (x.categories || []).includes(cat)) {
             x.brands = (Array.isArray(x.brands) ? x.brands : String(x.brands || "").split(",")).map(b => String(b).replace(/^xx:/, "").trim()).filter(Boolean).join(", ");
             found.set(x.code, x);
           }
