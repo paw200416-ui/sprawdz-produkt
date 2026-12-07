@@ -610,8 +610,8 @@ async function loadAlternatives(code, p, ns) {
   const found = new Map();
   const myName = norm(p.product_name_pl || p.product_name);
   try {
-    for (const cat of cats.slice(-3).reverse()) {
-      for (const country of [' AND countries:"en:poland"', ""]) {
+    outer: for (const country of [' AND countries:"en:poland"', ""]) {
+      for (const cat of cats.slice(-3).reverse()) {
         const q = `categories:"${cat}"${country} AND nutriscore_grade:(${better.join(" OR ")})`;
         const j = await (await fetch(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=12&sort_by=-unique_scans_n&fields=${fields}`)).json();
         (j.hits || []).forEach(x => {
@@ -621,9 +621,8 @@ async function loadAlternatives(code, p, ns) {
             found.set(x.code, x);
           }
         });
-        if (found.size >= 5) break;
+        if (found.size >= 4) break outer;
       }
-      if (found.size >= 3) break;
     }
   } catch (_) {}
   if (!$("#alt-box")) return;
