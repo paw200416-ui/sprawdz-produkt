@@ -50,6 +50,15 @@
         <button class="btn primary" type="submit">Sprawdź</button>
       </div>
     </form>
+
+    <form class="card manual" id="search-form" autocomplete="off">
+      <label for="search-q">Nie ma kodu? Szukaj po nazwie</label>
+      <div class="row">
+        <input id="search-q" type="search" enterkeyhint="search" placeholder="np. krówki, kabanosy">
+        <button class="btn primary" type="submit">Szukaj</button>
+      </div>
+    </form>
+    <ul class="list card" id="search-results"></ul>
   </section>
 
   <!-- WYNIK -->
@@ -80,6 +89,10 @@
       <p>Stopień przetworzenia. <b>1</b> to żywność nieprzetworzona, <b>4</b> to żywność ultraprzetworzona, której lepiej jeść mniej.</p>
       <h3>Eco-Score / Green-Score (A–E)</h3>
       <p>Wpływ produktu na środowisko.</p>
+      <h3>Czy to polska firma?</h3>
+      <p>Dane z aplikacji <a href="https://www.pola-app.pl" target="_blank" rel="noopener">Pola</a>: polski kapitał, produkcja w Polsce, rejestracja i czy firma należy do zagranicznego koncernu.</p>
+      <h3>Ostrzeżenia GIS</h3>
+      <p>Aplikacja porównuje produkt z ok. 30 ostatnimi ostrzeżeniami publicznymi Głównego Inspektoratu Sanitarnego (gov.pl). Pewne dopasowanie jest tylko po kodzie kreskowym. Dopasowanie po marce i nazwie to „możliwe ostrzeżenie”. Brak ostrzeżenia nie oznacza gwarancji bezpieczeństwa.</p>
       <h3>Kraj</h3>
       <p><b>Pochodzenie składników</b> i <b>miejsce produkcji</b> podaje producent. <b>Kraj kodu</b> to tylko kraj, w którym firma zarejestrowała kod kreskowy (np. 590 = Polska). Nie zawsze jest to kraj produkcji.</p>
       <h3>Skąd są dane?</h3>

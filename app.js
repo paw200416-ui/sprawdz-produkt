@@ -6,7 +6,7 @@ const API = "https://world.openfoodfacts.org/api/v2/product/";
 const FIELDS = ["code","product_name","product_name_pl","generic_name_pl","brands","quantity","image_front_small_url","image_front_url",
   "nutriscore_grade","nova_group","ecoscore_grade","environmental_score_grade","countries_tags","origins","manufacturing_places",
   "allergens_tags","traces_tags","additives_tags","ingredients_text_pl","ingredients_text","ingredients_analysis_tags",
-  "nutriments","nutrient_levels","labels_tags","categories_tags"].join(",");
+  "nutriments","nutrient_levels","labels_tags","categories_tags","emb_codes","owner"].join(",");
 const HKEY = "sp_history_v1", HMAX = 100;
 
 /* ---------- nawigacja ---------- */
@@ -358,7 +358,9 @@ function renderProduct(box, p, code, offline) {
   const kv = (k, v, note) => v ? `<li><span class="k">${k}</span><span class="v">${esc(v)}${note ? `<span class="note">${note}</span>` : ""}</span></li>` : "";
   const origin = [
     kv("Pochodzenie składników", p.origins),
-    kv("Miejsce produkcji", p.manufacturing_places),
+    kv("Miejsce produkcji", p.manufacturing_places, "wg Open Food Facts"),
+    kv("Zakład produkcyjny", embCountry(p.emb_codes), "z kodu zakładu na opakowaniu"),
+    kv("Właściciel marki", p.owner, "wg Open Food Facts"),
     kv("Kraj kodu kreskowego", gs1, "gdzie firma zarejestrowała kod"),
     kv("Sprzedawany w", sold.slice(0, 6).join(", ") + (sold.length > 6 ? ` i ${sold.length - 6} innych` : ""))
   ].join("");
@@ -371,6 +373,7 @@ function renderProduct(box, p, code, offline) {
       <div><h2>${esc(name)}</h2><div class="sub">${sub}</div><div class="sub small">Kod: ${esc(code)}</div></div>
     </div>
     <div class="verdict ${vc}"><span class="big-emoji">${ve}</span><div>${vt}<small>${vd}</small></div></div>
+    <div id="safety-box"></div>
     ${missingCard(p, code, ns, nova, est)}
     <div class="scores food-only">
       <div class="score"><div class="lbl">Nutri-Score</div><div class="val ${ns ? "g-" + ns : ""}">${ns ? (official ? "" : "≈") + ns.toUpperCase() : "?"}</div><div class="desc">${ns ? (official ? PL.nutriscore[ns] : "szacunkowa") : "brak danych"}</div></div>
@@ -379,6 +382,7 @@ function renderProduct(box, p, code, offline) {
     </div>
     <div class="section-title">Pochodzenie</div>
     <div class="card"><ul class="kv">${origin || '<li><span class="muted">Brak danych o kraju</span></li>'}</ul></div>
+    ${p._type ? "" : '<div class="section-title">Czy to polska firma?</div><div class="card" id="pola-box"><p class="muted small" style="margin:0">Sprawdzam w aplikacji Pola…</p></div>'}
     <div class="section-title food-only">Alergeny</div>
     <div class="card food-only">
       ${allergens.length ? `<div class="chips">${allergens.map(a => `<span class="chip warn">${esc(a)}</span>`).join("")}</div>` : '<p class="muted" style="margin:0">Brak alergenów w bazie. Przy alergii sprawdź etykietę.</p>'}
@@ -388,10 +392,15 @@ function renderProduct(box, p, code, offline) {
     ${nutRows ? `<div class="section-title">Wartości odżywcze w 100 g</div><div class="card">${nutRows}</div>` : ""}
     <div class="section-title">Dodatki (E) ${additives.length ? "· " + additives.length : ""}</div>
     <div class="card">${additives.length ? `<div class="chips">${additives.map(a => `<span class="chip">${esc(a)}</span>`).join("")}</div>` : '<p class="muted" style="margin:0">Brak dodatków w bazie.</p>'}</div>
+    ${riskyCard(additives, p)}
     ${ingredients ? `<div class="section-title">Skład</div><div class="card"><p class="ingredients">${esc(ingredients)}</p></div>` : ""}
     <p class="center"><a class="link" href="https://pl.openfoodfacts.org/produkt/${encodeURIComponent(code)}" target="_blank" rel="noopener">Zobacz w Open Food Facts</a></p>
+    <div id="alt-box"></div>
+    <button class="btn secondary big" id="btn-compare">⚖️ Porównaj z innym produktem</button>
     <button class="btn primary big" id="scan-again">Skanuj kolejny</button>`;
   $("#scan-again").onclick = () => { show("scan"); startScan(); };
+  $("#btn-compare").onclick = () => addToCompare(code, rawP);
+  if (!p._type) { loadPola(code); loadSafety(code, p); if (!offline) loadAlternatives(code, p, ns); }
   const mb = $("#btn-manual"); if (mb) mb.onclick = () => { renderManualForm(box, rawP, code); window.scrollTo(0, 0); };
 }
 
@@ -445,6 +454,288 @@ function renderNotFound(box, code) {
   <button class="btn primary big" id="scan-again">Skanuj kolejny</button>`;
   $("#scan-again").onclick = () => { show("scan"); startScan(); };
 }
+
+/* ---------- kraj z kodu zakładu (np. "PL 14611601 WE") ---------- */
+const EMB = {PL:"Polska",DE:"Niemcy",FR:"Francja",IT:"Włochy",ES:"Hiszpania",NL:"Holandia",BE:"Belgia",CZ:"Czechy",SK:"Słowacja",AT:"Austria",
+  HU:"Węgry",LT:"Litwa",LV:"Łotwa",EE:"Estonia",DK:"Dania",SE:"Szwecja",FI:"Finlandia",IE:"Irlandia",UK:"Wielka Brytania",GB:"Wielka Brytania",
+  PT:"Portugalia",GR:"Grecja",EL:"Grecja",RO:"Rumunia",BG:"Bułgaria",HR:"Chorwacja",SI:"Słowenia",CY:"Cypr",LU:"Luksemburg",MT:"Malta",UA:"Ukraina",CH:"Szwajcaria",NO:"Norwegia"};
+function embCountry(emb) {
+  if (!emb) return null;
+  const out = new Set();
+  String(emb).split(",").forEach(c => { const m = /^\s*([A-Z]{2})[\s-]/.exec(c.toUpperCase()); if (m && EMB[m[1]]) out.add(EMB[m[1]]); });
+  return out.size ? [...out].join(", ") : null;
+}
+
+/* ---------- Pola: czy firma jest polska ---------- */
+function deviceId() {
+  let id = localStorage.getItem("sp_dev");
+  if (!id) { id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)); localStorage.setItem("sp_dev", id); }
+  return id;
+}
+async function loadPola(code) {
+  const box = $("#pola-box"); if (!box) return;
+  try {
+    const r = await fetch(`https://www.pola-app.pl/a/v4/get_by_code?code=${encodeURIComponent(code)}&device_id=${deviceId()}`);
+    const j = await r.json();
+    if (!$("#pola-box")) return;
+    const c = (j.companies || [])[0];
+    if (!c || (c.plScore == null && !c.name)) {
+      box.innerHTML = `<p class="muted" style="margin:0">Pola nie zna jeszcze producenta tego produktu.</p>`;
+      return;
+    }
+    const yn = (v, yes, no) => v == null ? "brak danych" : v >= 100 ? `✅ ${yes}` : v <= 0 ? `❌ ${no}` : `${v}%`;
+    let html = `<ul class="kv">
+      <li><span class="k">Producent</span><span class="v">${esc(c.name || j.name || "")}</span></li>`;
+    if (c.plScore != null) html += `
+      <li><span class="k">Ocena Pola</span><span class="v"><b>${c.plScore}/100</b><span class="note">im więcej, tym bardziej polska firma</span></span></li>
+      <li><span class="k">Polski kapitał</span><span class="v">${c.plCapital == null ? "brak danych" : c.plCapital + "%"}</span></li>
+      <li><span class="k">Produkuje w Polsce</span><span class="v">${yn(c.plWorkers, "tak", "nie")}</span></li>
+      <li><span class="k">Zarejestrowana w Polsce</span><span class="v">${yn(c.plRegistered, "tak", "nie")}</span></li>
+      <li><span class="k">Bez zagranicznego koncernu</span><span class="v">${yn(c.plNotGlobEnt, "tak", "nie, część koncernu")}</span></li>`;
+    html += `</ul>`;
+    if (c.description) html += `<p class="muted small" style="margin:8px 0 0">${esc(c.description).slice(0, 400)}</p>`;
+    html += `<p class="muted small" style="margin:8px 0 0">Źródło: <a class="link small" href="https://www.pola-app.pl" target="_blank" rel="noopener">aplikacja Pola</a> (dane z KRS, sprawdzane przez wolontariuszy).</p>`;
+    box.innerHTML = html;
+  } catch (_) {
+    box.innerHTML = `<p class="muted" style="margin:0">Nie udało się połączyć z bazą Pola.</p>`;
+  }
+}
+
+/* ---------- dodatki, na które warto uważać ---------- */
+const RISKY = {
+  E171: ["Dwutlenek tytanu", "Zakazany w żywności w UE od 2022 r. (EFSA nie wykluczyła szkodliwości dla DNA)."],
+  E249: ["Azotyn potasu", "Konserwant mięsa. Przetworzone mięso IARC uznaje za rakotwórcze (grupa 1), m.in. przez związki powstające z azotynów."],
+  E250: ["Azotyn sodu", "Konserwant mięsa. Przetworzone mięso IARC uznaje za rakotwórcze (grupa 1), m.in. przez związki powstające z azotynów."],
+  E251: ["Azotan sodu", "Konserwant mięsa, w organizmie zamienia się w azotyny. EFSA zaleca ograniczanie."],
+  E252: ["Azotan potasu", "Konserwant mięsa, w organizmie zamienia się w azotyny. EFSA zaleca ograniczanie."],
+  E150D: ["Karmel amoniakalno-siarczynowy", "Może zawierać 4-MEI, które IARC uznaje za możliwie rakotwórcze (grupa 2B)."],
+  E951: ["Aspartam", "IARC w 2023 r.: możliwie rakotwórczy (grupa 2B). WHO/JECFA uznaje go za bezpieczny w normalnych ilościach."],
+  E320: ["BHA", "IARC: możliwie rakotwórczy (grupa 2B)."],
+  E102: ["Tartrazyna", "Barwnik, który może mieć szkodliwy wpływ na aktywność i skupienie uwagi u dzieci (ostrzeżenie wymagane w UE)."],
+  E104: ["Żółcień chinolinowa", "Barwnik, który może mieć szkodliwy wpływ na aktywność i skupienie uwagi u dzieci (ostrzeżenie wymagane w UE)."],
+  E110: ["Żółcień pomarańczowa", "Barwnik, który może mieć szkodliwy wpływ na aktywność i skupienie uwagi u dzieci (ostrzeżenie wymagane w UE)."],
+  E122: ["Azorubina", "Barwnik, który może mieć szkodliwy wpływ na aktywność i skupienie uwagi u dzieci (ostrzeżenie wymagane w UE)."],
+  E124: ["Czerwień koszenilowa A", "Barwnik, który może mieć szkodliwy wpływ na aktywność i skupienie uwagi u dzieci (ostrzeżenie wymagane w UE)."],
+  E129: ["Czerwień Allura", "Barwnik, który może mieć szkodliwy wpływ na aktywność i skupienie uwagi u dzieci (ostrzeżenie wymagane w UE)."]
+};
+function riskyCard(additives, p) {
+  if (p._type) return "";
+  const hits = additives.map(a => a.replace(/[^A-Z0-9]/g, "")).filter((a, i, arr) => RISKY[a] && arr.indexOf(a) === i);
+  if (!hits.length) return "";
+  return `<div class="section-title">Dodatki, na które warto uważać</div><div class="card"><ul class="kv risky">
+    ${hits.map(a => `<li><span class="k"><span class="chip warn">${a}</span></span><span class="v"><b>${RISKY[a][0]}</b><span class="note">${RISKY[a][1]}</span></span></li>`).join("")}
+  </ul><p class="muted small" style="margin:8px 0 0">Źródła: IARC (WHO), EFSA, rozporządzenie UE 1333/2008. Dopuszczone dodatki są legalne w dozwolonych ilościach.</p></div>`;
+}
+
+/* ---------- ostrzeżenia GIS (wycofania żywności) ---------- */
+const GKEY = "sp_gis_v1", GIS = "https://www.gov.pl";
+const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l");
+let gisPromise = null;
+function loadGis() {
+  if (gisPromise) return gisPromise;
+  gisPromise = (async () => {
+    try { const c = JSON.parse(localStorage.getItem(GKEY)); if (c && Date.now() - c.t < 12 * 3600e3) return c; } catch (_) {}
+    const items = [];
+    for (let page = 1; page <= 3; page++) {
+      const html = await (await fetch(`${GIS}/web/gis/ostrzezenia?page=${page}&size=10`)).text();
+      const d = new DOMParser().parseFromString(html, "text/html");
+      (d.querySelector("main") || d.body).querySelectorAll('a[href*="/web/gis/"]').forEach(a => {
+        const title = a.textContent.trim().replace(/\s+/g, " ");
+        const href = a.getAttribute("href");
+        if (/ostrze|wycof|komunikat/i.test(title) && title.length > 40 && !items.some(i => i.url === href)) items.push({ title, url: href });
+      });
+    }
+    const queue = items.slice(0, 30);
+    await Promise.all(Array.from({ length: 5 }, async () => {
+      while (queue.length) {
+        const it = queue.shift();
+        try {
+          const d = new DOMParser().parseFromString(await (await fetch(GIS + it.url)).text(), "text/html");
+          const art = d.querySelector("article") || d.querySelector("main") || d.body;
+          it.date = ((d.querySelector(".event-date, .date, time") || {}).textContent || "").trim();
+          it.text = art.textContent.replace(/\s+/g, " ").slice(0, 4000);
+        } catch (_) {}
+      }
+    }));
+    const c = { t: Date.now(), items };
+    try { localStorage.setItem(GKEY, JSON.stringify(c)); } catch (_) {}
+    return c;
+  })().catch(e => { gisPromise = null; throw e; });
+  return gisPromise;
+}
+function gisMatches(code, p, items) {
+  const brands = String(p.brands || "").split(",").map(b => norm(b).trim()).filter(b => b.length >= 3);
+  const nameWords = norm(p.product_name_pl || p.product_name).split(/[^a-z0-9]+/).filter(w => w.length >= 5);
+  const res = [];
+  for (const it of items) {
+    const t = norm(it.title + " " + (it.text || ""));
+    if (code.length >= 8 && t.includes(code)) { res.push({ it, sure: true }); continue; }
+    const brandHit = brands.some(b => new RegExp("(^|[^a-z])" + b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([^a-z]|$)").test(t));
+    const wordHits = nameWords.filter(w => t.includes(w)).length;
+    if (brandHit && wordHits >= 1) res.push({ it, sure: false });
+  }
+  return res;
+}
+async function loadSafety(code, p) {
+  const box = $("#safety-box"); if (!box) return;
+  box.innerHTML = `<div class="card safety"><p class="muted small" style="margin:0">🛡️ Sprawdzam ostrzeżenia GIS (Sanepid)…</p></div>`;
+  try {
+    const g = await loadGis();
+    if (!$("#safety-box")) return;
+    const m = gisMatches(code, p, g.items);
+    const oldest = g.items.filter(i => i.date).map(i => i.date).pop();
+    if (m.length) {
+      box.innerHTML = m.map(({ it, sure }) => `<div class="card safety alert">
+        <p style="margin:0 0 6px"><b>${sure ? "⛔ Ten produkt jest w ostrzeżeniu GIS" : "⚠️ Możliwe ostrzeżenie GIS dla tej marki"}</b></p>
+        <p class="small" style="margin:0 0 6px">${esc(it.title)}${it.date ? ` (${esc(it.date)})` : ""}</p>
+        <p class="muted small" style="margin:0 0 8px">${sure ? "Kod kreskowy pasuje do ostrzeżenia." : "Pasuje marka i nazwa, ale nie kod. Sprawdź, czy numer partii i data na Twoim opakowaniu są w ostrzeżeniu."}</p>
+        <a class="link" href="${GIS + esc(it.url)}" target="_blank" rel="noopener">Otwórz ostrzeżenie na gov.pl</a></div>`).join("");
+    } else {
+      box.innerHTML = `<div class="card safety ok"><p style="margin:0"><b>🛡️ Brak w ostrzeżeniach GIS</b></p>
+        <p class="muted small" style="margin:4px 0 0">Sprawdzono ${g.items.length} ostatnich ostrzeżeń Głównego Inspektoratu Sanitarnego${oldest ? ` (od ${esc(oldest)})` : ""}. To nie gwarantuje bezpieczeństwa: sprawdź też datę ważności i czy opakowanie jest całe.</p></div>`;
+    }
+  } catch (_) {
+    box.innerHTML = `<div class="card safety"><p class="muted small" style="margin:0">🛡️ Nie udało się sprawdzić ostrzeżeń GIS (brak połączenia z gov.pl).</p></div>`;
+  }
+}
+
+/* ---------- zdrowsze zamienniki ---------- */
+async function loadAlternatives(code, p, ns) {
+  const box = $("#alt-box"); if (!box) return;
+  const cats = (p.categories_tags || []).filter(c => c.startsWith("en:"));
+  if (!cats.length || ns === "a") return;
+  const better = ["a", "b", "c", "d"].filter(g => !ns || g < ns).slice(0, 2);
+  if (!better.length) return;
+  box.innerHTML = `<div class="section-title">Zdrowsze zamienniki</div><div class="card"><p class="muted small" style="margin:0">Szukam…</p></div>`;
+  const fields = "code,product_name,product_name_pl,brands,nutriscore_grade,nova_group,image_front_small_url";
+  const found = new Map();
+  try {
+    for (const cat of cats.slice(-3).reverse()) {
+      for (const country of ["poland", null]) {
+        const url = `${API.replace("/product/", "/search")}?categories_tags_en=${encodeURIComponent(stripTag(cat))}${country ? "&countries_tags_en=" + country : ""}&nutrition_grades_tags=${better.join(",")}&sort_by=unique_scans_n&page_size=12&fields=${fields}`;
+        const j = await (await fetch(url)).json();
+        (j.products || []).forEach(x => { if (x.code && x.code !== code && grade(x.nutriscore_grade) && (x.product_name_pl || x.product_name)) found.set(x.code, x); });
+        if (found.size >= 5) break;
+      }
+      if (found.size >= 3) break;
+    }
+  } catch (_) {}
+  if (!$("#alt-box")) return;
+  const list = [...found.values()].sort((a, b) => a.nutriscore_grade.localeCompare(b.nutriscore_grade)).slice(0, 6);
+  if (!list.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="section-title">Zdrowsze zamienniki</div><ul class="list card">${list.map(x => `
+    <li data-code="${esc(x.code)}">${x.image_front_small_url ? `<img src="${esc(x.image_front_small_url)}" alt="" loading="lazy">` : '<div class="ph">🛒</div>'}
+      <div class="t"><b>${esc(x.product_name_pl || x.product_name)}</b><span>${esc(x.brands || "")}</span></div>
+      <button class="ctl-cmp" data-cmp="${esc(x.code)}" aria-label="Porównaj">⚖️</button>
+      <span class="badge g-${grade(x.nutriscore_grade)}">${x.nutriscore_grade.toUpperCase()}</span></li>`).join("")}</ul>
+    <p class="muted small" style="margin:-6px 16px 14px">Produkty z tej samej kategorii z lepszym Nutri-Score (Open Food Facts). ⚖️ porównuje z obecnym.</p>`;
+  box.querySelectorAll("li").forEach(li => li.onclick = e => {
+    const c = li.dataset.code;
+    if (e.target.closest("[data-cmp]")) { e.stopPropagation(); compareCodes(code, p, c); return; }
+    openProduct(c);
+  });
+}
+
+/* ---------- porównanie ---------- */
+let compareSlot = null;
+function addToCompare(code, p) {
+  if (compareSlot && compareSlot.code !== code) { const a = compareSlot; compareSlot = null; renderCompare(a, { code, p }); return; }
+  compareSlot = { code, p };
+  toast("Dodano do porównania. Zeskanuj lub wyszukaj drugi produkt i stuknij „Porównaj” jeszcze raz.");
+}
+async function compareCodes(codeA, pA, codeB) {
+  const box = $("#result");
+  box.innerHTML = `<div class="loading"><div class="spinner"></div>Pobieram produkt do porównania…</div>`;
+  try {
+    const j = await (await fetch(`${API}${encodeURIComponent(codeB)}.json?fields=${FIELDS}&lc=pl`)).json();
+    if (!j.product) throw 0;
+    renderCompare({ code: codeA, p: pA }, { code: codeB, p: j.product });
+  } catch (_) { openProduct(codeA); }
+}
+function renderCompare(A, B) {
+  show("result");
+  const box = $("#result");
+  box.classList.remove("nonfood");
+  const info = x => {
+    const p = x.p, off = grade(p.nutriscore_grade), est = off ? null : estimateNutri(p, x.code);
+    const n = Object.assign({}, p.nutriments || {}, loadManual()[x.code] || {});
+    const v = k => { const z = n[k + "_100g"]; return z === undefined || z === null || z === "" ? null : +z; };
+    return { name: p.product_name_pl || p.product_name || "Produkt", ns: off || (est && est.grade) || null, nsEst: !off,
+      nova: parseInt(p.nova_group, 10) || null, kcal: v("energy-kcal"), sugar: v("sugars"), sat: v("saturated-fat"), salt: v("salt"),
+      fiber: v("fiber"), prot: v("proteins"), add: (p.additives_tags || []).length,
+      allerg: (p.allergens_tags || []).map(t => PL.allergens[stripTag(t)] || stripTag(t)).join(", ") || "—",
+      img: p.image_front_small_url || p.image_front_url };
+  };
+  const a = info(A), b = info(B);
+  const win = (x, y, lowerBetter) => x == null || y == null || x === y ? ["", ""] : ((x < y) === lowerBetter ? ["win", ""] : ["", "win"]);
+  const row = (label, x, y, fmtv, lowerBetter) => { const [wa, wb] = lowerBetter == null ? ["", ""] : win(x, y, lowerBetter);
+    return `<tr><th>${label}</th><td class="${wa}">${x == null ? "—" : fmtv(x)}</td><td class="${wb}">${y == null ? "—" : fmtv(y)}</td></tr>`; };
+  const g = (x, est) => `<span class="badge g-${x}">${(est ? "≈" : "") + x.toUpperCase()}</span>`;
+  let score = 0;
+  [[a.ns, b.ns, true], [a.nova, b.nova, true], [a.sugar, b.sugar, true], [a.sat, b.sat, true], [a.salt, b.salt, true], [a.add, b.add, true]]
+    .forEach(([x, y]) => { if (x != null && y != null && x !== y) score += x < y ? 1 : -1; });
+  const verdictTxt = score > 0 ? `Lepszy wybór: <b>${esc(a.name)}</b>` : score < 0 ? `Lepszy wybór: <b>${esc(b.name)}</b>` : "Produkty wypadają podobnie";
+  box.innerHTML = `
+    <div class="card cmp-head">
+      <div>${a.img ? `<img src="${esc(a.img)}" alt="">` : '<div class="ph">🛒</div>'}<b>${esc(a.name)}</b></div>
+      <div class="vs">vs</div>
+      <div>${b.img ? `<img src="${esc(b.img)}" alt="">` : '<div class="ph">🛒</div>'}<b>${esc(b.name)}</b></div>
+    </div>
+    <div class="verdict v-ok"><span class="big-emoji">⚖️</span><div>${verdictTxt}<small>Na podstawie Nutri-Score, przetworzenia, cukru, tłuszczów nasyconych, soli i liczby dodatków.</small></div></div>
+    <div class="card" style="padding:6px 10px"><table class="cmp">
+      ${row("Nutri-Score", a.ns, b.ns, x => g(x, x === a.ns ? a.nsEst : b.nsEst), true)}
+      ${row("NOVA", a.nova, b.nova, x => x, true)}
+      ${row("Kalorie / 100 g", a.kcal, b.kcal, x => fmt(x) + " kcal", true)}
+      ${row("Cukry", a.sugar, b.sugar, x => fmt(x) + " g", true)}
+      ${row("Tł. nasycone", a.sat, b.sat, x => fmt(x) + " g", true)}
+      ${row("Sól", a.salt, b.salt, x => fmt(x) + " g", true)}
+      ${row("Błonnik", a.fiber, b.fiber, x => fmt(x) + " g", false)}
+      ${row("Białko", a.prot, b.prot, x => fmt(x) + " g", false)}
+      ${row("Dodatki E", a.add, b.add, x => x, true)}
+      ${row("Alergeny", a.allerg, b.allerg, x => esc(x), null)}
+    </table></div>
+    <p class="muted small center">Zielone pole = lepsza wartość.</p>
+    <button class="btn secondary big" id="cmp-a">Otwórz: ${esc(a.name).slice(0, 30)}</button>
+    <button class="btn secondary big" id="cmp-b">Otwórz: ${esc(b.name).slice(0, 30)}</button>`;
+  $("#cmp-a").onclick = () => openProduct(A.code);
+  $("#cmp-b").onclick = () => openProduct(B.code);
+  window.scrollTo(0, 0);
+}
+
+let toastTimer = null;
+function toast(msg) {
+  let t = $("#toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 3500);
+}
+
+/* ---------- wyszukiwanie po nazwie ---------- */
+$("#search-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const q = $("#search-q").value.trim();
+  const out = $("#search-results");
+  if (q.length < 2) return;
+  $("#search-q").blur();
+  stopScan();
+  out.innerHTML = `<li class="muted" style="cursor:default">Szukam…</li>`;
+  try {
+    const url = `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&langs=pl,en&page_size=25&fields=code,product_name,product_name_pl,brands,nutriscore_grade,quantity`;
+    const j = await (await fetch(url)).json();
+    const hits = (j.hits || []).filter(h => h.code && (h.product_name_pl || h.product_name));
+    if (!hits.length) { out.innerHTML = `<li class="muted" style="cursor:default">Nic nie znaleziono. Spróbuj innej nazwy, z polskimi znakami lub bez, albo dopisz markę.</li>`; return; }
+    const bn = b => (Array.isArray(b) ? b : String(b || "").split(",")).map(x => String(x).replace(/^xx:/, "").trim()).filter(Boolean).join(", ");
+    out.innerHTML = hits.map(h => { const g = grade(h.nutriscore_grade);
+      return `<li data-code="${esc(h.code)}"><div class="t"><b>${esc(h.product_name_pl || h.product_name)}</b><span>${esc([bn(h.brands), h.quantity].filter(Boolean).join(" · "))}</span></div>
+      <span class="badge ${g ? "g-" + g : ""}">${g ? g.toUpperCase() : "?"}</span></li>`; }).join("");
+    out.querySelectorAll("li[data-code]").forEach(li => li.onclick = () => openProduct(li.dataset.code));
+  } catch (_) {
+    out.innerHTML = `<li class="muted" style="cursor:default">Brak połączenia z wyszukiwarką. Spróbuj ponownie.</li>`;
+  }
+});
+
+// odśwież ostrzeżenia GIS w tle po uruchomieniu
+setTimeout(() => { loadGis().catch(() => {}); }, 2500);
 
 /* ---------- historia ---------- */
 function loadHistory() { try { return JSON.parse(localStorage.getItem(HKEY)) || []; } catch (_) { return []; } }
