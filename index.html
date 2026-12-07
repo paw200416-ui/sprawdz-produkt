@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Sprawdź Produkt</title>
+<meta name="description" content="Skanuj kody kreskowe i sprawdzaj produkty spożywcze.">
+<meta name="theme-color" content="#16a34a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Sprawdź">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- SKANUJ -->
+  <section id="view-scan" class="view active" aria-label="Skanuj">
+    <header class="large-title"><h1>Skanuj</h1></header>
+
+    <div id="install-hint" class="card hint" hidden>
+      <strong>Zainstaluj na ekranie głównym</strong>
+      <p>Stuknij <span class="share-ico" aria-label="Udostępnij">⬆︎</span> na dole Safari, potem <b>„Do ekranu początkowego”</b>. Aplikacja będzie miała własną ikonę i otworzy się bez Safari.</p>
+      <button class="link" id="install-hint-close">Ukryj</button>
+    </div>
+
+    <div class="scanner card" id="scanner">
+      <video id="video" playsinline muted autoplay></video>
+      <div class="scan-frame" aria-hidden="true"><div class="laser"></div></div>
+      <div class="scanner-idle" id="scanner-idle">
+        <div class="cam-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="44" height="44"><path fill="currentColor" d="M3 7V5a2 2 0 0 1 2-2h2v2H5v2H3zm14-4h2a2 2 0 0 1 2 2v2h-2V5h-2V3zM3 17h2v2h2v2H5a2 2 0 0 1-2-2v-2zm16 2v-2h2v2a2 2 0 0 1-2 2h-2v-2h2zM6 7h1.5v10H6V7zm3 0h1v10H9V7zm2.5 0H14v10h-2.5V7zM15 7h1v10h-1V7zm2 0h1v10h-1V7z"/></svg>
+        </div>
+        <p>Skieruj aparat na kod kreskowy produktu</p>
+      </div>
+      <p class="scanner-status" id="scanner-status"></p>
+    </div>
+    <button class="btn primary big" id="btn-scan">Włącz skaner</button>
+
+    <form class="card manual" id="manual-form" autocomplete="off">
+      <label for="manual-code">Albo wpisz numer spod kodu</label>
+      <div class="row">
+        <input id="manual-code" inputmode="numeric" pattern="[0-9]*" maxlength="14" placeholder="13 cyfr">
+        <button class="btn primary" type="submit">Sprawdź</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- WYNIK -->
+  <section id="view-result" class="view" aria-label="Wynik">
+    <header class="nav-bar">
+      <button class="back" id="btn-back" aria-label="Wróć">‹ Wróć</button>
+      <span class="nav-title">Produkt</span>
+      <span class="nav-spacer"></span>
+    </header>
+    <div id="result"></div>
+  </section>
+
+  <!-- HISTORIA -->
+  <section id="view-history" class="view" aria-label="Historia">
+    <header class="large-title"><h1>Historia</h1><button class="link danger" id="btn-clear">Wyczyść</button></header>
+    <ul class="list card" id="history-list"></ul>
+    <p class="empty" id="history-empty">Tu pojawią się zeskanowane produkty.</p>
+  </section>
+
+  <!-- INFO -->
+  <section id="view-info" class="view" aria-label="Informacje">
+    <header class="large-title"><h1>Jak czytać wynik</h1></header>
+    <div class="card prose">
+      <h3>Nutri-Score (A–E)</h3>
+      <p>Ocena wartości odżywczej. <b>A</b> (ciemnozielone) to najlepszy wybór, <b>E</b> (czerwone) najgorszy. Liczy cukier, sól, tłuszcze nasycone i kalorie oraz błonnik, białko, warzywa i owoce.</p>
+      <h3>NOVA (1–4)</h3>
+      <p>Stopień przetworzenia. <b>1</b> to żywność nieprzetworzona, <b>4</b> to żywność ultraprzetworzona, której lepiej jeść mniej.</p>
+      <h3>Eco-Score / Green-Score (A–E)</h3>
+      <p>Wpływ produktu na środowisko.</p>
+      <h3>Kraj</h3>
+      <p><b>Pochodzenie składników</b> i <b>miejsce produkcji</b> podaje producent. <b>Kraj kodu</b> to tylko kraj, w którym firma zarejestrowała kod kreskowy (np. 590 = Polska). Nie zawsze jest to kraj produkcji.</p>
+      <h3>Skąd są dane?</h3>
+      <p>Z darmowej, otwartej bazy <a href="https://pl.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>, którą uzupełniają ludzie z całego świata. Czasem dane są niepełne, więc przy alergii zawsze sprawdź etykietę na opakowaniu.</p>
+    </div>
+    <p class="footnote">Sprawdź Produkt · dane: Open Food Facts (ODbL)</p>
+  </section>
+</div>
+
+<nav class="tabbar" id="tabbar">
+  <button data-view="scan" class="active">
+    <svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 7V5a2 2 0 0 1 2-2h2v2H5v2H3zm14-4h2a2 2 0 0 1 2 2v2h-2V5h-2V3zM3 17h2v2h2v2H5a2 2 0 0 1-2-2v-2zm16 2v-2h2v2a2 2 0 0 1-2 2h-2v-2h2zM6 7h1.5v10H6V7zm3 0h1v10H9V7zm2.5 0H14v10h-2.5V7zM15 7h1v10h-1V7zm2 0h1v10h-1V7z"/></svg>
+    <span>Skanuj</span></button>
+  <button data-view="history">
+    <svg viewBox="0 0 24 24"><path fill="currentColor" d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2.05 4.95l-1.42 1.42A9 9 0 1 0 13 3zm-1 5v5l4.25 2.52.77-1.28-3.52-2.09V8H12z"/></svg>
+    <span>Historia</span></button>
+  <button data-view="info">
+    <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+    <span>Info</span></button>
+</nav>
+
+<script src="vendor/barcode-detector.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
