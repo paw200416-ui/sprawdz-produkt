@@ -163,13 +163,16 @@ function verdict(ns, nova) {
   return ["v-unk", "❔", "Brak oceny zdrowotnej", "W bazie brakuje danych, żeby ocenić produkt."];
 }
 const fmt = n => (Math.round(n * 10) / 10).toLocaleString("pl-PL");
+const ecoGrade = g => { g = String(g || "").toLowerCase(); return ["a-plus","a","b","c","d","e","f"].includes(g) ? g : null; };
+const ecoLabel = g => g === "a-plus" ? "A+" : g.toUpperCase();
+const ecoCls = g => g === "a-plus" ? "a" : g === "f" ? "e" : g;
 const grade = g => { g = String(g || "").toLowerCase(); return "abcde".includes(g) && g.length === 1 ? g : null; };
 
 function renderProduct(box, p, code, offline) {
   const name = p.product_name_pl || p.product_name || p.generic_name_pl || "Produkt bez nazwy";
   const ns = grade(p.nutriscore_grade);
   const nova = parseInt(p.nova_group, 10) || null;
-  const eco = grade(p.environmental_score_grade || p.ecoscore_grade);
+  const eco = ecoGrade(p.environmental_score_grade || p.ecoscore_grade);
   const [vc, ve, vt, vd] = verdict(ns, nova);
   const img = p.image_front_url || p.image_front_small_url;
   const sub = [p.brands, p.quantity].filter(Boolean).map(esc).join(" · ");
@@ -219,7 +222,7 @@ function renderProduct(box, p, code, offline) {
     <div class="scores">
       <div class="score"><div class="lbl">Nutri-Score</div><div class="val ${ns ? "g-" + ns : ""}">${ns ? ns.toUpperCase() : "?"}</div><div class="desc">${ns ? PL.nutriscore[ns] : "brak danych"}</div></div>
       <div class="score"><div class="lbl">NOVA</div><div class="val ${nova ? "n-" + nova : ""}">${nova || "?"}</div><div class="desc">${nova ? PL.nova[nova] : "brak danych"}</div></div>
-      <div class="score"><div class="lbl">Eko</div><div class="val ${eco ? "g-" + eco : ""}">${eco ? eco.toUpperCase() : "?"}</div><div class="desc">${eco ? PL.eco[eco] : "brak danych"}</div></div>
+      <div class="score"><div class="lbl">Eko</div><div class="val ${eco ? "g-" + ecoCls(eco) : ""}">${eco ? ecoLabel(eco) : "?"}</div><div class="desc">${eco ? PL.eco[eco] : "brak danych"}</div></div>
     </div>
     <div class="section-title">Pochodzenie</div>
     <div class="card"><ul class="kv">${origin || '<li><span class="muted">Brak danych o kraju</span></li>'}</ul></div>

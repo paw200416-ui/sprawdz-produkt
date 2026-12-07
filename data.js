@@ -50,5 +50,5 @@ window.PL = {
   levels: {low:"niska",moderate:"średnia",high:"wysoka"},
   nutriscore: {a:"Bardzo dobra jakość odżywcza",b:"Dobra jakość odżywcza",c:"Średnia jakość odżywcza",d:"Słaba jakość odżywcza",e:"Zła jakość odżywcza"},
   nova: {1:"Nieprzetworzone",2:"Składniki kulinarne",3:"Przetworzone",4:"Ultraprzetworzone"},
-  eco: {a:"Bardzo mały wpływ",b:"Mały wpływ",c:"Średni wpływ",d:"Duży wpływ",e:"Bardzo duży wpływ"}
+  eco: {"a-plus":"Minimalny wpływ",f:"Bardzo duży wpływ",a:"Bardzo mały wpływ",b:"Mały wpływ",c:"Średni wpływ",d:"Duży wpływ",e:"Bardzo duży wpływ"}
 };
