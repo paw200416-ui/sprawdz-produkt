@@ -6,7 +6,7 @@ const API = "https://world.openfoodfacts.org/api/v2/product/";
 const FIELDS = ["code","product_name","product_name_pl","generic_name_pl","brands","quantity","image_front_small_url","image_front_url",
   "nutriscore_grade","nova_group","ecoscore_grade","environmental_score_grade","countries_tags","origins","manufacturing_places",
   "allergens_tags","traces_tags","additives_tags","ingredients_text_pl","ingredients_text","ingredients_analysis_tags",
-  "nutriments","nutrient_levels","labels_tags","categories_tags","emb_codes","owner"].join(",");
+  "nutriments","nutrient_levels","labels_tags","categories_tags","emb_codes","owner","lang"].join(",");
 const HKEY = "sp_history_v1", HMAX = 100;
 
 /* ---------- nawigacja ---------- */
@@ -390,15 +390,20 @@ function renderProduct(box, p, code, offline) {
     ${diet.length ? `<div class="section-title">Dieta</div><div class="card"><div class="chips">${diet.map(([c, t]) => `<span class="chip ${c}">${t}</span>`).join("")}</div></div>` : ""}
     ${nutRows ? `<div class="section-title">Wartości odżywcze w 100 g</div><div class="card">${nutRows}</div>` : ""}
     <div class="section-title">Dodatki (E) ${additives.length ? "· " + additives.length : ""}</div>
-    <div class="card">${additives.length ? `<div class="chips">${additives.map(a => `<span class="chip">${esc(a)}</span>`).join("")}</div>` : '<p class="muted" style="margin:0">Brak dodatków w bazie.</p>'}</div>
+    <div class="card">${additives.length ? `<p class="muted small" style="margin:0 0 8px">Stuknij dodatek, żeby zobaczyć, co to jest.</p><div class="chips" id="add-chips">${additives.map(a => `<button class="chip add-chip" data-e="${esc(a.replace(/[^A-Z0-9]/g, ""))}">${esc(a)}</button>`).join("")}</div><div id="add-info"></div>` : '<p class="muted" style="margin:0">Brak dodatków w bazie.</p>'}</div>
     ${riskyCard(additives, p)}
-    ${ingredients ? `<div class="section-title">Skład</div><div class="card"><p class="ingredients">${esc(ingredients)}</p></div>` : ""}
+    ${ingredients ? `<div class="section-title">Skład</div><div class="card"><p class="ingredients">${esc(ingredients)}</p>
+      ${p.ingredients_text_pl ? "" : `<button class="btn secondary" id="btn-translate" style="width:100%;margin-top:12px">🌐 Przetłumacz skład na polski</button><div id="translated"></div>`}</div>` : ""}
     <p class="center"><a class="link" href="https://pl.openfoodfacts.org/produkt/${encodeURIComponent(code)}" target="_blank" rel="noopener">Zobacz w Open Food Facts</a></p>
     <div id="alt-box"></div>
     <button class="btn secondary big" id="btn-compare">⚖️ Porównaj z innym produktem</button>
+    <button class="btn secondary big" data-photos="1">📷 Dodaj / popraw zdjęcia produktu</button>
     <button class="btn primary big" id="scan-again">Skanuj kolejny</button>`;
   $("#scan-again").onclick = () => { show("scan"); startScan(); };
   $("#btn-compare").onclick = () => addToCompare(code, rawP);
+  box.querySelectorAll("[data-photos]").forEach(b => b.onclick = () => renderPhotoForm(box, rawP, code));
+  box.querySelectorAll(".add-chip").forEach(b => b.onclick = () => showAdditive(b));
+  const tb = $("#btn-translate"); if (tb) tb.onclick = () => translateIngredients(tb, ingredients, p.lang);
   if (!p._type) { loadPola(code); loadSafety(code, p); if (!offline) loadAlternatives(code, p, ns); }
   const mb = $("#btn-manual"); if (mb) mb.onclick = () => { renderManualForm(box, rawP, code); window.scrollTo(0, 0); };
 }
@@ -414,7 +419,7 @@ function missingCard(p, code, ns, nova, est) {
     <p style="margin:0 0 6px"><b>Czego brakuje w bazie:</b> ${miss.join(", ")}.</p>
     <p class="muted small" style="margin:0 0 10px">Nie zgadujemy. Możesz przepisać wartości z etykiety (tabela „Wartości odżywcze w 100 g”), a aplikacja policzy szacunkową ocenę. Możesz też dodać zdjęcia etykiety do Open Food Facts, wtedy dane pojawią się dla wszystkich.</p>
     ${!ns || loadManual()[code] ? `<button class="btn primary" id="btn-manual" style="width:100%;margin-bottom:8px">${loadManual()[code] ? "Popraw wpisane wartości" : "Wpisz wartości z etykiety"}</button>` : ""}
-    <a class="btn secondary" style="display:block;text-align:center;text-decoration:none" href="https://pl.openfoodfacts.org/cgi/product.pl?type=edit&code=${encodeURIComponent(code)}" target="_blank" rel="noopener">Dodaj zdjęcia do Open Food Facts</a>
+    <button class="btn secondary" style="width:100%" data-photos="1">📷 Dodaj zdjęcia do Open Food Facts</button>
   </div>`;
 }
 
@@ -782,6 +787,156 @@ $("#search-form").addEventListener("submit", async e => {
 
 // odśwież ostrzeżenia GIS w tle po uruchomieniu
 setTimeout(() => { loadGis().catch(() => {}); }, 2500);
+
+/* ---------- dodatki E po ludzku ---------- */
+const CLASS_PL = { "preservative": "konserwant – wydłuża trwałość", "antioxidant": "przeciwutleniacz – chroni przed jełczeniem i utratą koloru",
+  "colour": "barwnik – nadaje kolor", "emulsifier": "emulgator – łączy tłuszcz z wodą", "stabiliser": "stabilizator – utrzymuje konsystencję",
+  "thickener": "zagęstnik", "sweetener": "słodzik", "flavour-enhancer": "wzmacniacz smaku", "acid": "kwas – nadaje kwaśny smak",
+  "acidity-regulator": "regulator kwasowości", "raising-agent": "spulchniacz", "humectant": "substancja utrzymująca wilgoć",
+  "sequestrant": "sekwestrant – wiąże metale, chroni przed psuciem", "anti-caking-agent": "przeciwzbrylacz", "gelling-agent": "substancja żelująca",
+  "glazing-agent": "substancja glazurująca (połysk)", "firming-agent": "substancja wzmacniająca konsystencję", "carrier": "nośnik innych dodatków",
+  "propellent-gas": "gaz nośny", "packaging-gas": "gaz do pakowania", "bulking-agent": "wypełniacz", "flour-treatment-agent": "polepszacz do mąki",
+  "foaming-agent": "substancja spieniająca", "anti-foaming-agent": "środek przeciwpieniący", "coagulant": "koagulant (np. do tofu, sera)",
+  "modified-starch": "skrobia modyfikowana", "emulsifying-salts": "sól emulgująca (np. w serach topionych)" };
+const ADD_KEY = "sp_additives_v1";
+let addPromise = null;
+function loadAdditives() {
+  if (addPromise) return addPromise;
+  addPromise = (async () => {
+    try { const c = JSON.parse(localStorage.getItem(ADD_KEY)); if (c && Date.now() - c.t < 30 * 864e5) return c.A; } catch (_) {}
+    const tax = await (await fetch("https://static.openfoodfacts.org/data/taxonomies/additives.json")).json();
+    const A = {};
+    for (const [k, v] of Object.entries(tax)) {
+      if (!/^en:e\d/.test(k)) continue;
+      const nm = (v.name && (v.name.pl || v.name.en)) || "";
+      A[k.slice(3).toUpperCase()] = [nm.replace(/^E\d+[a-z]*\s*-\s*/i, ""),
+        ((v.additives_classes && v.additives_classes.en) || "").split(",").map(x => x.trim().replace(/^en:/, "")).filter(Boolean),
+        ((v.efsa_evaluation_overexposure_risk && v.efsa_evaluation_overexposure_risk.en) || "").replace("en:", "")];
+    }
+    try { localStorage.setItem(ADD_KEY, JSON.stringify({ t: Date.now(), A })); } catch (_) {}
+    return A;
+  })().catch(e => { addPromise = null; throw e; });
+  return addPromise;
+}
+async function showAdditive(btn) {
+  const e = btn.dataset.e, box = $("#add-info");
+  document.querySelectorAll(".add-chip").forEach(b => b.classList.toggle("sel", b === btn && !b.classList.contains("sel")));
+  if (!btn.classList.contains("sel")) { box.innerHTML = ""; return; }
+  box.innerHTML = `<p class="muted small" style="margin:10px 0 0">Ładuję opis…</p>`;
+  let d = null;
+  try { const A = await loadAdditives(); d = A[e] || A[e.replace(/[A-Z]+$/, "")] || null; } catch (_) {}
+  const risky = RISKY[e] || RISKY[e.replace(/[A-Z]+$/, "")];
+  const name = (risky && risky[0]) || (d && d[0]) || e;
+  const roles = d && d[1].length ? d[1].map(c => CLASS_PL[c] || c).join("; ") : null;
+  const risk = d && d[2];
+  let level, lvlCls, why;
+  if (risky) { level = "uważaj"; lvlCls = "warn"; why = risky[1]; }
+  else if (risk === "high") { level = "wysokie"; lvlCls = "warn"; why = "EFSA ocenia, że część osób (zwłaszcza dzieci) może przekraczać bezpieczną dzienną dawkę tego dodatku przy typowej diecie."; }
+  else if (risk === "moderate") { level = "średnie"; lvlCls = "mid"; why = "EFSA ocenia, że niektóre osoby mogą zbliżać się do bezpiecznej dziennej dawki."; }
+  else if (risk === "no") { level = "niskie"; lvlCls = "good"; why = "EFSA nie widzi ryzyka przekroczenia bezpiecznej dziennej dawki."; }
+  else { level = "brak oceny"; lvlCls = ""; why = "Brak oceny ryzyka w bazie. Dodatek jest dopuszczony w UE w określonych ilościach."; }
+  box.innerHTML = `<div class="add-detail">
+    <p style="margin:0 0 4px"><b>${esc(e)} – ${esc(name)}</b></p>
+    <p style="margin:0 0 6px">${roles ? "Do czego służy: " + esc(roles) + "." : "Brak opisu funkcji w bazie."}</p>
+    <p style="margin:0 0 6px">Ryzyko: <span class="chip ${lvlCls}">${level}</span></p>
+    <p class="muted small" style="margin:0 0 6px">${esc(why)}</p>
+    <p class="muted small" style="margin:0">Źródło: ${risky ? "IARC/EFSA (lista w aplikacji)" : "baza dodatków Open Food Facts (oceny EFSA)"} · <a class="link small" href="https://pl.openfoodfacts.org/dodatek/${esc(e.toLowerCase())}" target="_blank" rel="noopener">więcej</a></p>
+  </div>`;
+}
+
+/* ---------- tłumaczenie składu ---------- */
+async function translateIngredients(btn, text, lang) {
+  const out = $("#translated");
+  btn.disabled = true; btn.textContent = "Tłumaczę…";
+  const src = /^[a-z]{2}$/.test(lang || "") && lang !== "pl" ? lang : "en";
+  const parts = []; let cur = "";
+  for (const piece of text.replace(/([,;.])\s+/g, "$1\n").split("\n")) {
+    if ((cur + " " + piece).length > 450 && cur) { parts.push(cur); cur = piece; } else cur = cur ? cur + " " + piece : piece;
+  }
+  if (cur) parts.push(cur);
+  try {
+    const res = [];
+    for (const part of parts.slice(0, 8)) {
+      let t = null;
+      try {
+        const j = await (await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(part)}&langpair=${src}|pl`)).json();
+        if (j.responseStatus == 200 && j.responseData && j.responseData.translatedText && !/MYMEMORY WARNING|QUERY LENGTH/i.test(j.responseData.translatedText)) t = j.responseData.translatedText;
+      } catch (_) {}
+      if (!t) throw new Error("limit");
+      res.push(t);
+    }
+    out.innerHTML = `<p class="ingredients" style="margin-top:12px">${esc(res.join(" "))}</p><p class="muted small" style="margin:6px 0 0">Tłumaczenie maszynowe (MyMemory). Przy alergii sprawdź oryginał na opakowaniu.</p>`;
+    btn.remove();
+  } catch (_) {
+    btn.disabled = false; btn.textContent = "🌐 Przetłumacz skład na polski";
+    out.innerHTML = `<p class="muted small" style="margin:8px 0 0">Nie udało się przetłumaczyć (brak internetu albo dzienny limit darmowego tłumacza). Spróbuj później.</p>`;
+  }
+}
+
+/* ---------- dodawanie zdjęć do Open Food Facts ---------- */
+function resizeImage(file, max = 1600) {
+  return new Promise((ok, bad) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => b ? ok(b) : bad(new Error("blob")), "image/jpeg", 0.85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); bad(new Error("img")); };
+    img.src = url;
+  });
+}
+function renderPhotoForm(box, p, code) {
+  const slots = [["front", "Przód opakowania"], ["ingredients", "Skład"], ["nutrition", "Tabela wartości odżywczych"]];
+  box.classList.remove("nonfood");
+  box.innerHTML = `<div class="card">
+      <p style="margin:0 0 4px"><b>📷 Dodaj zdjęcia produktu</b></p>
+      <p class="muted small" style="margin:0">Kod: ${esc(code)}. Zrób wyraźne zdjęcia z bliska, przy dobrym świetle. Wystarczy jedno, ale najwięcej dają skład i tabela wartości.</p>
+    </div>
+    <div class="card photo-slots">${slots.map(([k, l]) => `
+      <label class="photo-slot" data-k="${k}"><input type="file" accept="image/*" capture="environment" data-k="${k}" hidden>
+        <span class="ph-prev" id="prev-${k}">📷</span><span class="ph-l"><b>${l}</b><span class="muted small" id="st-${k}">Stuknij, żeby zrobić zdjęcie</span></span></label>`).join("")}
+    </div>
+    <div class="card">
+      <label class="consent"><input type="checkbox" id="ph-ok"> <span>Rozumiem, że zdjęcia trafią publicznie do bazy Open Food Facts (licencja CC BY-SA) i będą widoczne dla wszystkich. Nie fotografuję ludzi ani danych osobowych.</span></label>
+    </div>
+    <button class="btn primary big" id="ph-send" disabled>Wyślij zdjęcia</button>
+    <button class="btn secondary big" id="ph-cancel">Wróć do produktu</button>
+    <p class="muted small center" id="ph-msg"></p>`;
+  const files = {};
+  const upd = () => { $("#ph-send").disabled = !($("#ph-ok").checked && Object.keys(files).length); };
+  box.querySelectorAll('input[type=file]').forEach(inp => inp.onchange = () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    files[inp.dataset.k] = f;
+    const pr = $("#prev-" + inp.dataset.k); pr.innerHTML = ""; const im = new Image(); im.src = URL.createObjectURL(f); pr.appendChild(im);
+    $("#st-" + inp.dataset.k).textContent = "Gotowe do wysłania";
+    upd();
+  });
+  $("#ph-ok").onchange = upd;
+  $("#ph-cancel").onclick = () => renderProduct(box, p, code, false);
+  $("#ph-send").onclick = async () => {
+    const btn = $("#ph-send"); btn.disabled = true; btn.textContent = "Wysyłam…";
+    let okN = 0; const errs = [];
+    for (const [k, f] of Object.entries(files)) {
+      try {
+        const blob = await resizeImage(f);
+        const fd = new FormData();
+        fd.append("code", code);
+        fd.append("imagefield", k + "_pl");
+        fd.append("imgupload_" + k + "_pl", blob, k + ".jpg");
+        const j = await (await fetch("https://world.openfoodfacts.org/cgi/product_image_upload.pl", { method: "POST", body: fd })).json();
+        if (j.status === "status ok" || j.imgid > 0 || /already/i.test(j.error || "")) { okN++; $("#st-" + k).textContent = "✅ Wysłane"; }
+        else { errs.push(j.error || "błąd"); $("#st-" + k).textContent = "❌ Nie wysłano"; }
+      } catch (e) { errs.push("brak połączenia"); $("#st-" + k).textContent = "❌ Nie wysłano"; }
+    }
+    btn.textContent = "Wyślij zdjęcia";
+    $("#ph-msg").innerHTML = okN && !errs.length
+      ? "Dziękujemy! Zdjęcia są w Open Food Facts. Wolontariusze uzupełnią z nich dane, zwykle w ciągu kilku dni."
+      : `Wysłano ${okN} z ${okN + errs.length}. Open Food Facts mógł wymagać logowania: możesz dodać zdjęcia na <a class="link" href="https://pl.openfoodfacts.org/cgi/product.pl?type=edit&code=${encodeURIComponent(code)}" target="_blank" rel="noopener">ich stronie</a> po zalogowaniu.`;
+  };
+}
 
 /* ---------- historia ---------- */
 function loadHistory() { try { return JSON.parse(localStorage.getItem(HKEY)) || []; } catch (_) { return []; } }
