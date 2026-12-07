@@ -607,14 +607,21 @@ async function loadAlternatives(code, p, ns) {
   const better = ["a", "b", "c", "d"].filter(g => !ns || g < ns).slice(0, 2);
   if (!better.length) return;
   box.innerHTML = `<div class="section-title">Zdrowsze zamienniki</div><div class="card"><p class="muted small" style="margin:0">Szukam…</p></div>`;
-  const fields = "code,product_name,product_name_pl,brands,nutriscore_grade,nova_group,image_front_small_url";
+  const fields = "code,product_name,product_name_pl,brands,nutriscore_grade,image_front_small_url";
   const found = new Map();
+  const myName = norm(p.product_name_pl || p.product_name);
   try {
     for (const cat of cats.slice(-3).reverse()) {
-      for (const country of ["poland", null]) {
-        const url = `${API.replace("/product/", "/search")}?categories_tags_en=${encodeURIComponent(stripTag(cat))}${country ? "&countries_tags_en=" + country : ""}&nutrition_grades_tags=${better.join(",")}&sort_by=unique_scans_n&page_size=12&fields=${fields}`;
-        const j = await (await fetch(url)).json();
-        (j.products || []).forEach(x => { if (x.code && x.code !== code && grade(x.nutriscore_grade) && (x.product_name_pl || x.product_name)) found.set(x.code, x); });
+      for (const country of [' AND countries:"en:poland"', ""]) {
+        const q = `categories:"${cat}"${country} AND nutriscore_grade:(${better.join(" OR ")})`;
+        const j = await (await fetch(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=12&sort_by=-unique_scans_n&fields=${fields}`)).json();
+        (j.hits || []).forEach(x => {
+          const nm = x.product_name_pl || x.product_name;
+          if (x.code && x.code !== code && grade(x.nutriscore_grade) && nm && norm(nm) !== myName) {
+            x.brands = (Array.isArray(x.brands) ? x.brands : String(x.brands || "").split(",")).map(b => String(b).replace(/^xx:/, "").trim()).filter(Boolean).join(", ");
+            found.set(x.code, x);
+          }
+        });
         if (found.size >= 5) break;
       }
       if (found.size >= 3) break;
